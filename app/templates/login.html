@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Login — Meeting MoM Analyzer{% endblock %}
+{% block content %}
+<div class="panel" style="max-width: 420px; margin: 60px auto;">
+  <h2>Sign In</h2>
+  <p class="muted">Enter the credentials generated in <code>.env</code> during setup.</p>
+  {% if error %}
+  <p style="color: #fca5a5; font-weight: 600;">{{ error }}</p>
+  {% endif %}
+  <form method="post" action="/login">
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" required autofocus />
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" required />
+    <button class="btn" type="submit" style="width: 100%;">Sign In</button>
+  </form>
+</div>
+{% endblock %}

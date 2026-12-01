@@ -1,0 +1,260 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — Meeting MoM Analyzer{% endblock %}
+{% block nav_right %}
+<span class="muted" style="margin-right: 12px;">{{ user }} &bull; Port: {{ app_port }} &bull; LLM: {{ ollama_model }} &bull; ASR: {{ whisper_model }} &bull; Diarize: {{ 'On' if diarization_enabled else 'Off' }}</span>
+<form method="post" action="/logout" style="display: inline;">
+  <button class="btn btn-ghost" type="submit">Logout</button>
+</form>
+{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h2>1. Meeting Context (Optional — Improves Name &amp; Action-Item Accuracy)</h2>
+  <div class="grid-2">
+    <div>
+      <label for="metaTitle">Meeting Title</label>
+      <input id="metaTitle" type="text" placeholder="e.g. Q4 Platform Architecture Sync" />
+    </div>
+    <div class="grid-2" style="gap: 12px;">
+      <div>
+        <label for="metaDate">Meeting Date</label>
+        <input id="metaDate" type="date" />
+      </div>
+      <div>
+        <label for="metaLang">Spoken Language</label>
+        <select id="metaLang">
+          <option value="auto">Auto-detect</option>
+          <option value="en">English (en)</option>
+          <option value="ms">Malay (ms)</option>
+          <option value="zh">Chinese (zh)</option>
+          <option value="id">Indonesian (id)</option>
+          <option value="ja">Japanese (ja)</option>
+        </select>
+      </div>
+    </div>
+  </div>
+  <div class="grid-2">
+    <div>
+      <label for="metaAttendees">Attendees (comma-separated — helps Whisper &amp; Speaker Mapping)</label>
+      <input id="metaAttendees" type="text" placeholder="e.g. Aisyah, Zul, Amir, Sarah" />
+    </div>
+    <div class="grid-2" style="gap: 12px;">
+      <div>
+        <label for="metaAgenda">Agenda / Key Terms</label>
+        <input id="metaAgenda" type="text" placeholder="e.g. Budget approval, API migration" />
+      </div>
+      <div>
+        <label for="metaSpeakers">Expected Speakers (0 = auto)</label>
+        <input id="metaSpeakers" type="number" min="0" max="30" value="0" />
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="panel">
+    <h2>2A. Upload Meeting Video</h2>
+    <p class="muted">Supports <code>.mp4</code>, <code>.mkv</code>, <code>.webm</code>, <code>.mov</code>, <code>.avi</code> (and audio <code>.mp3</code>, <code>.m4a</code>, <code>.wav</code>).</p>
+    <form id="uploadForm">
+      <input id="videoFile" type="file" accept=".mp4,.mkv,.webm,.avi,.mov,.m4v,.mp3,.wav,.m4a" required />
+      <button class="btn" type="submit" id="uploadBtn">Upload &amp; Generate MoM</button>
+    </form>
+    <p id="uploadStatus" class="muted" style="margin-top: 10px;"></p>
+  </section>
+
+  <section class="panel">
+    <h2>2B. Import from Server Inbox</h2>
+    <p class="muted">For large 1–4h recordings, SCP them to <code>data/inbox/</code> and select below:</p>
+    <form id="inboxForm">
+      <select id="inboxSelect">
+        <option value="">-- Select a file in data/inbox/ --</option>
+        {% for f in inbox_files %}
+        <option value="{{ f }}">{{ f }}</option>
+        {% endfor %}
+      </select>
+      <div style="display: flex; gap: 10px;">
+        <button class="btn" type="submit">Generate MoM from Inbox</button>
+        <button class="btn btn-ghost" type="button" onclick="refreshInbox()">Refresh Inbox</button>
+      </div>
+    </form>
+    <p id="inboxStatus" class="muted" style="margin-top: 10px;"></p>
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Meeting MoM Jobs</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Meeting / File</th>
+        <th>Status</th>
+        <th>Progress</th>
+        <th>Stage / Notes</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="jobsBody">
+      {% for job in jobs %}
+      <tr>
+        <td>
+          <strong>{{ job.meeting_title or job.filename }}</strong>
+          {% if job.meeting_title %}
+          <div class="muted">{{ job.filename }}</div>
+          {% endif %}
+        </td>
+        <td><span class="badge status-{{ job.status }}">{{ job.status }}</span></td>
+        <td>
+          <div class="progress-bar"><div class="progress-fill" style="width: {{ job.progress }}%;"></div></div>
+          <span>{{ job.progress }}%</span>
+        </td>
+        <td class="muted" {% if job.error %}style="color:#fca5a5;"{% elif 'warning' in (job.message or '')|lower %}style="color:#fcd34d;"{% endif %}>{{ job.error or job.message }}</td>
+        <td>
+          {% if job.status == 'done' %}
+          <a class="btn" href="/reports/{{ job.id }}">View MoM</a>
+          {% endif %}
+          {% if job.status != 'running' %}
+          <button class="btn btn-danger" onclick="deleteJob('{{ job.id }}')">Delete</button>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">No MoM jobs yet. Upload a meeting recording or import from inbox above.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<script>
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+
+function appendMeetingMetadata(fd) {
+  fd.append('meeting_title', document.getElementById('metaTitle').value || '');
+  fd.append('meeting_date', document.getElementById('metaDate').value || '');
+  fd.append('attendees', document.getElementById('metaAttendees').value || '');
+  fd.append('agenda', document.getElementById('metaAgenda').value || '');
+  fd.append('language', document.getElementById('metaLang').value || 'auto');
+  fd.append('expected_speakers', document.getElementById('metaSpeakers').value || '0');
+}
+
+document.getElementById('uploadForm').addEventListener('submit', function(e) {
+  e.preventDefault();
+  const fileInput = document.getElementById('videoFile');
+  const statusEl = document.getElementById('uploadStatus');
+  const btn = document.getElementById('uploadBtn');
+  if (!fileInput.files.length) return;
+
+  const formData = new FormData();
+  formData.append('file', fileInput.files[0]);
+  appendMeetingMetadata(formData);
+
+  btn.disabled = true;
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/upload');
+  xhr.upload.onprogress = function(ev) {
+    if (ev.lengthComputable) {
+      const pct = Math.round((ev.loaded / ev.total) * 100);
+      statusEl.textContent = `Uploading: ${pct}%`;
+    }
+  };
+  xhr.onload = function() {
+    btn.disabled = false;
+    if (xhr.status >= 200 && xhr.status < 300) {
+      statusEl.textContent = 'Queued for MoM generation!';
+      fileInput.value = '';
+      refreshJobs();
+    } else {
+      statusEl.textContent = 'Upload failed: ' + xhr.responseText;
+    }
+  };
+  xhr.onerror = function() {
+    btn.disabled = false;
+    statusEl.textContent = 'Network error during upload.';
+  };
+  xhr.send(formData);
+});
+
+document.getElementById('inboxForm').addEventListener('submit', async function(e) {
+  e.preventDefault();
+  const sel = document.getElementById('inboxSelect');
+  const statusEl = document.getElementById('inboxStatus');
+  if (!sel.value) return;
+
+  const fd = new FormData();
+  fd.append('filename', sel.value);
+  appendMeetingMetadata(fd);
+  const res = await fetch('/api/jobs/from-inbox', { method: 'POST', body: fd });
+  if (res.ok) {
+    statusEl.textContent = 'Queued ' + sel.value;
+    refreshJobs();
+  } else {
+    statusEl.textContent = 'Failed: ' + await res.text();
+  }
+});
+
+async function refreshInbox() {
+  const res = await fetch('/api/inbox');
+  if (!res.ok) return;
+  const data = await res.json();
+  const sel = document.getElementById('inboxSelect');
+  const current = sel.value;
+  sel.innerHTML = '<option value="">-- Select a file in data/inbox/ --</option>';
+  for (const f of data.files) {
+    const opt = document.createElement('option');
+    opt.value = f.name;
+    opt.textContent = `${f.name} (${f.size_mb} MB)`;
+    if (f.name === current) opt.selected = true;
+    sel.appendChild(opt);
+  }
+}
+
+async function deleteJob(id) {
+  if (!confirm('Delete this MoM job and its generated outputs?')) return;
+  const res = await fetch('/api/jobs/' + encodeURIComponent(id), { method: 'DELETE' });
+  if (res.ok) refreshJobs();
+}
+
+async function refreshJobs() {
+  const res = await fetch('/api/jobs');
+  if (res.status === 401) { window.location = '/login'; return; }
+  if (!res.ok) return;
+  const data = await res.json();
+  const tbody = document.getElementById('jobsBody');
+  if (!data.jobs.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="muted">No MoM jobs yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = data.jobs.map(job => {
+    const label = job.meeting_title || job.filename;
+    const sub = job.meeting_title ? `<div class="muted">${escapeHtml(job.filename)}</div>` : '';
+    const viewBtn = job.status === 'done'
+      ? `<a class="btn" href="/reports/${escapeHtml(job.id)}">View MoM</a> `
+      : '';
+    const delBtn = job.status !== 'running'
+      ? `<button class="btn btn-danger" onclick="deleteJob('${escapeHtml(job.id)}')">Delete</button>`
+      : '';
+    const note = job.error || job.message || '';
+    const noteStyle = job.error
+      ? 'style="color:#fca5a5;"'
+      : (note.toLowerCase().includes('warning') ? 'style="color:#fcd34d;"' : '');
+    return `
+      <tr>
+        <td><strong>${escapeHtml(label)}</strong>${sub}</td>
+        <td><span class="badge status-${escapeHtml(job.status)}">${escapeHtml(job.status)}</span></td>
+        <td>
+          <div class="progress-bar"><div class="progress-fill" style="width: ${Number(job.progress)}%;"></div></div>
+          <span>${Number(job.progress)}%</span>
+        </td>
+        <td class="muted" ${noteStyle}>${escapeHtml(note)}</td>
+        <td>${viewBtn}${delBtn}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+setInterval(refreshJobs, 4000);
+</script>
+{% endblock %}

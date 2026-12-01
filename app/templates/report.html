@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ job.meeting_title or job.filename }} — Minutes of Meeting{% endblock %}
+{% block nav_right %}
+<a class="btn btn-ghost" href="/">&larr; Back to Dashboard</a>
+{% endblock %}
+{% block content %}
+{{ report_body | safe }}
+{% endblock %}

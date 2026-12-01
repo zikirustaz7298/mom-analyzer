@@ -1,0 +1,26 @@
+# Data & runtime artifacts
+data/
+*.mp4
+*.mkv
+*.webm
+*.avi
+*.mov
+*.m4v
+*.wav
+*.mp3
+*.m4a
+
+# Secrets & environment
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# IDE
+.vscode/
+.idea/
